@@ -1518,6 +1518,22 @@ test("icon-tile reads a tinted rounded square written in plain CSS", () => {
   assert.deepStrictEqual(linesFor("icon-tile", tile(".feature-icon", "#eef2ff"), "site.css"), [1]);
   assert.deepStrictEqual(linesFor("icon-tile", `<style jsx>{\`\n${tile(".feature-icon", "#eef2ff")}\`}</style>\n`, "Feature.tsx"), [2]);
   assert.deepStrictEqual(linesFor("icon-tile", `const Features = styled.section\`\n${tile(".feature-icon", "#eef2ff")}\`;\n`, "Styled.tsx"), [2]);
+  assert.deepStrictEqual(
+    linesFor("icon-tile", 'const Icon = styled.span`\n  width: 40px; height: 40px; border-radius: 10px;\n  display: flex; align-items: center; justify-content: center;\n  background: #eef2ff;\n`;\n', "DirectStyled.tsx"),
+    [2],
+  );
+  assert.deepStrictEqual(
+    linesFor("icon-tile", `const Features = styled.section.attrs({ title: "${"a".repeat(300)}" })\`\n${tile(".feature-icon", "#eef2ff")}\`;\n`, "LongAttrs.tsx"),
+    [2],
+  );
+  assert.deepStrictEqual(
+    linesFor("icon-tile", `const sample = "line 1 \\\n  css\\\`\n${tile(".feature-icon", "#eef2ff")}\\\`";\n`, "EscapedString.tsx"),
+    [],
+  );
+  assert.deepStrictEqual(
+    linesFor("icon-tile", `const sample = "<style>\n${tile(".feature-icon", "#eef2ff")}</style>";\n`, "StringStyle.tsx"),
+    [],
+  );
   // The same tile written with @apply is read like a class string (issue #1569).
   const applied = (classes) => `.feature-icon {\n  @apply ${classes};\n}\n`;
   assert.deepStrictEqual(

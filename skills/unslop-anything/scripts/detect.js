@@ -6658,14 +6658,18 @@ const rules = [
       }
       const tileSheets = [];
       if (stack === "js") {
-        for (const m of matches(/<style\b[^>]*>([\s\S]*?)<\/style\s*>/gi, code)) {
-          const template = /^\s*\{\s*`([\s\S]*)`\s*\}\s*$/.exec(m[1]);
+        const plainJs = blankLiterals(code, "js");
+        for (const m of matches(/<style\b[^>]*>([\s\S]*?)<\/style\s*>/gi, plainJs)) {
+          const rawStart = m.index + m[0].indexOf(">") + 1;
+          const rawEnd = m.index + m[0].lastIndexOf("<");
+          const rawBody = code.slice(rawStart, rawEnd);
+          const template = /^\s*\{\s*`([\s\S]*)`\s*\}\s*$/.exec(rawBody);
           if (template) {
-            const bodyStart = m.index + m[0].indexOf(">") + 1 + m[1].indexOf("`") + 1;
+            const bodyStart = rawStart + rawBody.indexOf("`") + 1;
             const parsed = readCssTemplate(code, bodyStart, bodyStart + template[1].length + 1);
             tileSheets.push({ text: parsed ? parsed.text : template[1], offset: bodyStart });
           } else {
-            tileSheets.push({ text: m[1], offset: m.index + m[0].indexOf(">") + 1 });
+            tileSheets.push({ text: rawBody, offset: rawStart });
           }
         }
         const templateTag = /(?<![\w$.])(?:css|styled(?:\.[\w$]+|\s*\([^()\n]*\)))(?=[\s.<]|$)/;
@@ -6683,28 +6687,86 @@ const rules = [
           return rest.startsWith("<") && !topLevelOnly(rest).includes(";") &&
             skipTypeArguments(rest, 0) === rest.length;
         };
+        const skipQuoted = (at, end) => {
+          const quote = code[at];
+          if (proseApostrophe(code, at)) return at;
+          for (let i = at + 1; i < end; i++) {
+            if (code[i] === "\\") {
+              if (code[i + 1] === "\r" && code[i + 2] === "\n") i += 2;
+              else i++;
+            } else if (code[i] === "\n" || code[i] === quote) {
+              return i + 1;
+            }
+          }
+          return end;
+        };
+        const skipBackBalanced = (from, pos, open, close) => {
+          let depth = 0;
+          let quote = null;
+          for (let i = pos - 1; i >= from; i--) {
+            const ch = code[i];
+            if (quote) {
+              if (ch === quote && (i === from || code[i - 1] !== "\\")) quote = null;
+              continue;
+            }
+            if (ch === "'" || ch === '"' || ch === "`") {
+              quote = ch;
+            } else if (ch === close) {
+              if (close === ">" && i > from && code[i - 1] === "=") continue;
+              depth++;
+            } else if (ch === open) {
+              depth--;
+              if (depth === 0) return i;
+            }
+          }
+          return pos;
+        };
+        const tagPrefix = (from, start) => {
+          let pos = start;
+          while (pos > from && /\s/.test(code[pos - 1])) pos--;
+          if (pos > from && code[pos - 1] === ">") {
+            pos = skipBackBalanced(from, pos, "<", ">");
+            while (pos > from && /\s/.test(code[pos - 1])) pos--;
+          }
+          if (pos > from && code[pos - 1] === ")") {
+            const open = skipBackBalanced(from, pos, "(", ")");
+            if (open < pos && /\.attrs\s*$/.test(code.slice(Math.max(from, open - 32), open))) {
+              pos = open;
+              while (pos > from && /\s/.test(code[pos - 1])) pos--;
+            }
+          }
+          if (pos > from && code[pos - 1] === ")") {
+            const open = skipBackBalanced(from, pos, "(", ")");
+            if (open < pos && /styled\s*$/.test(code.slice(Math.max(from, open - 32), open))) {
+              pos = open;
+            }
+          }
+          return code.slice(Math.max(from, pos - 256), start);
+        };
         const collectTagged = (from, to, depth) => {
           const delimiters = /["'`/]/g;
           delimiters.lastIndex = from;
-          for (let token; (token = delimiters.exec(code)) !== null && token.index < to; ) {
+          while (true) {
+            const token = delimiters.exec(code);
+            if (!token || token.index >= to) break;
             const start = token.index;
             if (token[0] !== "`") {
-              const lineEnd = code.indexOf("\n", start);
-              const stop = token[0] === "/" || lineEnd === -1 || lineEnd > to ? to : lineEnd;
-              const end = token[0] === "/" && regexInExpression(code, start)
-                ? skipRegex(code, start)
-                : skipExpressionLiteral(code, start, stop);
+              const end = token[0] === "/"
+                ? (regexInExpression(code, start)
+                    ? skipRegex(code, start)
+                    : skipExpressionLiteral(code, start, to))
+                : skipQuoted(start, to);
               if (end > start) delimiters.lastIndex = end;
               continue;
             }
             const template = readCssTemplate(code, start + 1, to);
             if (!template) break;
             delimiters.lastIndex = template.end;
-            const prefix = code.slice(Math.max(from, start - 256), start);
+            const prefix = tagPrefix(from, start);
             const tagged = [...matches(templateTag, prefix)].some((m) =>
               isStyledSuffix(prefix.slice(m.index + m[0].length).trimEnd()));
             if (tagged) {
-              tileSheets.push({ text: template.text, offset: start + 1 });
+              tileSheets.push({ text: template.text, offset: start + 1, isStyled: true });
             }
             if (depth < 8) {
               for (const [open, close] of template.interpolations) collectTagged(open, close, depth + 1);
@@ -6743,6 +6805,13 @@ const rules = [
       // Plain CSS: the same tile as one rule, named as an icon (.feature-icon, .card .ic) or holding an svg, img or i.
       for (const sheet of tileSheets) {
         const props = cssCustomProperties(sheet.text);
+        if (sheet.isStyled) {
+          const topLevel = topLevelOnly(sheet.text);
+          if (cssIconTile(cssDeclarations(topLevel), props)) {
+            const first = topLevel.search(/\S/);
+            hits.push(sheet.offset + (first === -1 ? 0 : first));
+          }
+        }
         const sheetRules = styleRules(sheet.text);
         const holders = new Set();
         for (const rule of sheetRules) {
