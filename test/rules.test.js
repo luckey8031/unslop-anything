@@ -1588,6 +1588,8 @@ test("decorative-blob keeps a split blob quiet when it is gray, small or never c
     shape + "@media (min-width: 640px) { .hero::before { background: #a78bfa; } }\n",
     shape + ".hero::before { backdrop-filter: blur(60px); }\n",
   ]) assert.deepStrictEqual(linesFor("decorative-blob", src, "hero.css"), [], src);
+  const regexInIf = "const cls = `card ${((x) => { if (x) return /css`position:absolute;border-radius:50%;filter:blur(80px);background:#8b5cf6;`/.test(x); if (x) /css`position:absolute;border-radius:50%;filter:blur(80px);background:#8b5cf6;`/.test(x); return ''; })(v)}`;\n";
+  assert.deepStrictEqual(linesFor("decorative-blob", regexInIf, "Hero.tsx"), []);
 });
 
 test("edge-stripe reads a stripe drawn by a ::before or ::after bar on a card", () => {

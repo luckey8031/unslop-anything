@@ -1686,11 +1686,39 @@ function starTemplateChecker(code, budget) {
   };
 }
 
-// isRegexStart, plus the slash right after an arrow (() => /x/.test(v)).
+// isRegexStart, plus the slash right after an arrow (() => /x/.test(v))
+// or a control-flow condition (if (ok) /x/.test(v)).
 function regexInExpression(text, i) {
   let j = i - 1;
-  while (j >= 0 && (text[j] === " " || text[j] === "\t")) j--;
-  return (text[j] === ">" && text[j - 1] === "=") || isRegexStart(text, i);
+  while (j >= 0 && /\s/.test(text[j])) j--;
+  if (text[j] === ">" && text[j - 1] === "=") return true;
+  if (text[j] === ")") {
+    let depth = 0;
+    let quote = null;
+    for (let k = j; k >= 0; k--) {
+      const ch = text[k];
+      if (quote) {
+        if (ch === quote && (k === 0 || text[k - 1] !== "\\")) quote = null;
+        continue;
+      }
+      if (ch === "'" || ch === '"' || ch === "`") {
+        quote = ch;
+      } else if (ch === ")") {
+        depth++;
+      } else if (ch === "(") {
+        depth--;
+        if (depth === 0) {
+          let before = k - 1;
+          while (before >= 0 && /\s/.test(text[before])) before--;
+          if (/(?<![\w$.])(?:if|while|for)$/.test(text.slice(Math.max(0, before - 10), before + 1))) {
+            return true;
+          }
+          break;
+        }
+      }
+    }
+  }
+  return isRegexStart(text, i);
 }
 
 function* matches(re, text) {
@@ -6850,7 +6878,9 @@ const rules = [
         const collectTagged = (from, to, depth) => {
           const delimiters = /["'`/]/g;
           delimiters.lastIndex = from;
-          for (let token; (token = delimiters.exec(code)) !== null && token.index < to; ) {
+          while (true) {
+            const token = delimiters.exec(code);
+            if (!token || token.index >= to) break;
             const start = token.index;
             if (token[0] !== "`") {
               const lineEnd = code.indexOf("\n", start);
